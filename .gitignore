@@ -1,0 +1,9 @@
+# Terraform's downloaded plugins (big, rebuildable)
+.terraform/
+
+# State files: they can hold secrets and real resource IDs (SANS 5:19)
+*.tfstate
+*.tfstate.*
+crash.log
+
+# Variable files often hold IDs or secrets
