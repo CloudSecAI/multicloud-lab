@@ -7,3 +7,5 @@
 crash.log
 
 # Variable files often hold IDs or secrets
+*.tfvars
+*.tfvars.json
