@@ -1,0 +1,100 @@
+# =====================================================================
+# PROJECT 1 - STEP 2c: The pipeline (GitHub Actions)
+# ---------------------------------------------------------------------
+# WHERE THIS GOES: multicloud-lab/.github/workflows/azure-sentinel.yml
+# (the .github folder sits at the TOP of your repo, next to 02-azure).
+#
+# WHAT IT DOES:
+#   - Pull request  -> checks formatting, validates, runs `terraform plan`
+#                      (a preview; changes nothing)
+#   - Merge to main -> runs `terraform apply` (actually builds the changes)
+#
+# Everyday comparison: a pull request is handing your recipe to a
+# taste-tester. Merging is serving it. Nothing reaches the table untested.
+# =====================================================================
+
+# The name shown in your repo's Actions tab.
+name: Azure Sentinel - Terraform
+
+# WHEN this workflow runs.
+on:
+  pull_request:
+    branches: [main] # PRs that want to merge INTO main
+    paths:
+      # Only run when Azure files (or this workflow) change.
+      # Edits to 01-aws or 03-gcp won't trigger it.
+      - "02-azure/**"
+      - ".github/workflows/azure-sentinel.yml"
+  push:
+    branches: [main] # a merge into main counts as a push to main
+    paths:
+      - "02-azure/**"
+      - ".github/workflows/azure-sentinel.yml"
+
+# WHAT the workflow is allowed to do with GitHub itself.
+permissions:
+  id-token: write # REQUIRED: lets the job request a GitHub OIDC token (the "ID badge")
+  contents: read # read your code, nothing more
+
+# Settings shared by every step. ARM_* variables are read by Terraform's
+# Azure plugin and backend automatically.
+env:
+  ARM_USE_OIDC: "true" # log in with the OIDC badge, not a secret
+  ARM_USE_AZUREAD: "true" # use Entra login for the state storage too
+  ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }} # which app registration to log in as
+  ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }} # which Entra tenant
+  ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }} # which subscription
+  TF_VAR_subscription_id: ${{ secrets.AZURE_SUBSCRIPTION_ID }} # fills var.subscription_id so Terraform never prompts
+  TF_IN_AUTOMATION: "true" # tells Terraform there's no human typing at a keyboard
+
+# Run every `run:` command from inside the 02-azure folder.
+defaults:
+  run:
+    working-directory: 02-azure
+
+jobs:
+  # ------------------------------------------------------------------
+  # JOB 1: Preview (pull requests only)
+  # ------------------------------------------------------------------
+  plan:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest # a fresh Linux machine GitHub lends you
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v6 # copies your repo onto the runner
+
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@v4 # official installer from HashiCorp
+
+      - name: Check formatting
+        run: terraform fmt -check # fails if spacing/indentation isn't standard (run `terraform fmt` locally to fix)
+
+      - name: Init
+        run: terraform init -input=false # downloads plugins + connects to the remote state
+
+      - name: Validate
+        run: terraform validate # catches typos and broken references
+
+      - name: Plan
+        run: terraform plan -input=false # shows what WOULD change; read it in the Actions log
+
+  # ------------------------------------------------------------------
+  # JOB 2: Deploy (merges to main only)
+  # ------------------------------------------------------------------
+  apply:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v6
+
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@v4
+
+      - name: Init
+        run: terraform init -input=false
+
+      - name: Apply
+        # -auto-approve skips the "type yes" prompt. That's safe here
+        # because the plan was already reviewed in the pull request.
+        run: terraform apply -auto-approve -input=false
