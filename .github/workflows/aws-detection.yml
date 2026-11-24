@@ -1,0 +1,103 @@
+# =====================================================================
+# AWS LAB - THE PIPELINE (ships in PR #1)
+# ---------------------------------------------------------------------
+# WHERE THIS GOES: multicloud-lab/.github/workflows/aws-detection.yml
+# (top-level .github folder, right next to azure-sentinel.yml)
+#
+# Same shape as your Azure workflow:
+#   Pull request touching 01-aws-detection -> fmt, init, validate, plan
+#   Merge to main touching 01-aws-detection -> init, apply
+#
+# AZURE TRANSLATION:
+#   azure/login + ARM_* env vars -> aws-actions/configure-aws-credentials
+#   AZURE_CLIENT_ID/TENANT_ID    -> AWS_ROLE_ARN (one secret does it)
+# =====================================================================
+
+name: AWS Detection - Terraform
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      # THE DRAWER LABEL (spot 1): only wake up for changes in this folder
+      - "01-aws-detection/**"
+      - ".github/workflows/aws-detection.yml"
+  push:
+    branches: [main]
+    paths:
+      - "01-aws-detection/**"
+      - ".github/workflows/aws-detection.yml"
+
+permissions:
+  id-token: write # REQUIRED: lets the job request GitHub's OIDC badge
+  contents: read # read the code, nothing more
+
+env:
+  AWS_REGION: us-east-1
+  TF_VAR_alert_email: ${{ secrets.ALERT_EMAIL }} # fills var.alert_email (used from PR #2 on)
+  TF_IN_AUTOMATION: "true"
+
+defaults:
+  run:
+    # THE DRAWER LABEL (spot 2): run Terraform inside this folder
+    working-directory: 01-aws-detection
+
+jobs:
+  # ------------------------------------------------------------------
+  # JOB 1: Preview (pull requests only)
+  # ------------------------------------------------------------------
+  plan:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v6
+
+      - name: Log in to AWS (OIDC, no keys)
+        # Shows GitHub's badge to AWS and swaps it for temporary
+        # credentials for the role from the bootstrap.
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@v4
+
+      - name: Check formatting
+        run: terraform fmt -check
+
+      - name: Init
+        run: terraform init -input=false
+
+      - name: Validate
+        run: terraform validate
+
+      - name: Plan
+        run: terraform plan -input=false
+
+  # ------------------------------------------------------------------
+  # JOB 2: Deploy (merges to main only)
+  # ------------------------------------------------------------------
+  apply:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v6
+
+      - name: Log in to AWS (OIDC, no keys)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@v4
+
+      - name: Init
+        run: terraform init -input=false
+
+      - name: Apply
+        # Safe to skip "yes" here: the plan was reviewed in the PR.
+        run: terraform apply -auto-approve -input=false
